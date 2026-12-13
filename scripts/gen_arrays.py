@@ -18,7 +18,6 @@ def get_first(data: dict, keys: list[str], default: str = "") -> str:
 
 
 def clean_pem(text: str) -> str:
-    # Giữ định dạng nối dòng bằng dấu cách giống PIF.apk gốc
     return " ".join(line.strip() for line in text.strip().splitlines() if line.strip())
 
 
@@ -26,7 +25,6 @@ def build_arrays_xml() -> None:
     with open(PIF_JSON, "r", encoding="utf-8") as f:
         props = json.load(f)
 
-    # Ánh xạ linh hoạt các biến thể tên khóa JSON thường gặp sang format array/device_props
     device_props = [
         ("MANUFACTURER", get_first(props, ["MANUFACTURER"])),
         ("MODEL", get_first(props, ["MODEL"])),
@@ -55,17 +53,25 @@ def build_arrays_xml() -> None:
     root = tree.getroot()
     keybox_items: list[str] = []
 
-    # Thứ tự bắt buộc: EC (ecdsa) trước, RSA sau
-    for target_alg in ("ecdsa", "rsa"):
+    # Nhận cả "ecdsa" lẫn "ec", giữ đúng thứ tự EC trước, RSA sau
+    alg_groups = [
+        ("EC", ("ecdsa", "ec")),
+        ("RSA", ("rsa",)),
+    ]
+    for label, valid_algs in alg_groups:
+        group_count = 0
         for key_el in root.findall(".//Key"):
-            alg = key_el.attrib.get("algorithm", "").lower()
-            if alg == target_alg:
+            alg = key_el.attrib.get("algorithm", "").strip().lower()
+            if alg in valid_algs:
                 priv = key_el.find("PrivateKey")
                 if priv is not None and priv.text:
                     keybox_items.append(clean_pem(priv.text))
+                    group_count += 1
                 for cert in key_el.findall(".//Certificate"):
                     if cert.text:
                         keybox_items.append(clean_pem(cert.text))
+                        group_count += 1
+        print(f"Keybox {label}: đọc được {group_count} mục.")
 
     if not any(v for _, v in device_props):
         sys.exit("Lỗi: Không đọc được dữ liệu hợp lệ từ Pif-props.json")
@@ -93,7 +99,7 @@ def build_arrays_xml() -> None:
         f.write("\n".join(lines) + "\n")
 
     print(
-        f"Đã cập nhật {arrays_path}: {len(device_props)} props, {len(keybox_items)} mục keybox."
+        f"Đã cập nhật {arrays_path}: {sum(1 for _, v in device_props if v)} props, {len(keybox_items)} mục keybox."
     )
 
 
@@ -102,23 +108,24 @@ def bump_version(version_code: str, version_name: str) -> None:
     with open(yml_path, "r", encoding="utf-8") as f:
         content = f.read()
 
+    # Apktool 3.x đọc versionCode trực tiếp bằng Integer.parseInt, không bọc dấu nháy
     if "versionCode:" in content:
         content = re.sub(
             r"versionCode:\s*['\"]?[^'\n\"]*['\"]?",
-            f"versionCode: '{version_code}'",
+            f"versionCode: {version_code}",
             content,
         )
     else:
-        content += f"\nversionInfo:\n  versionCode: '{version_code}'\n"
+        content += f"\nversionInfo:\n  versionCode: {version_code}\n"
 
     if "versionName:" in content:
         content = re.sub(
             r"versionName:\s*['\"]?[^'\n\"]*['\"]?",
-            f"versionName: '{version_name}'",
+            f"versionName: {version_name}",
             content,
         )
     else:
-        content += f"  versionName: '{version_name}'\n"
+        content += f"  versionName: {version_name}\n"
 
     with open(yml_path, "w", encoding="utf-8") as f:
         f.write(content)
@@ -131,3 +138,4 @@ if __name__ == "__main__":
     v_name = os.environ["APK_VERSION_NAME"]
     build_arrays_xml()
     bump_version(v_code, v_name)
+    
