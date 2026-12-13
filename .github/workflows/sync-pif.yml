@@ -45,16 +45,13 @@ jobs:
       - name: Chuẩn bị Apktool, Android Build-Tools và AOSP testkey
         if: steps.check.outputs.changed == 'true'
         run: |
-          # Thêm zipalign và apksigner có sẵn trên runner vào PATH
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools"/* | sort -V | tail -n 1)
           echo "$BUILD_TOOLS" >> "$GITHUB_PATH"
 
-          # Tải bản apktool mới nhất
           APKTOOL_URL=$(curl -fsSL https://api.github.com/repos/iBotPeaches/Apktool/releases/latest \
             | jq -r '.assets[] | select(.name | endswith(".jar")) | .browser_download_url' | head -n 1)
           curl -fsSL "$APKTOOL_URL" -o apktool.jar
 
-          # Tải cặp khóa AOSP testkey chuẩn (android@android.com)
           curl -fsSL "https://raw.githubusercontent.com/aosp-mirror/platform_build/master/target/product/security/testkey.pk8" -o testkey.pk8
           curl -fsSL "https://raw.githubusercontent.com/aosp-mirror/platform_build/master/target/product/security/testkey.x509.pem" -o testkey.x509.pem
 
@@ -62,24 +59,15 @@ jobs:
         if: steps.check.outputs.changed == 'true'
         id: build
         run: |
-          # Dùng timestamp Unix làm versionCode (luôn tăng dần và nhỏ hơn giới hạn 2^31-1)
           VERSION_CODE=$(date +%s)
           VERSION_NAME=$(date -u +"%Y.%m.%d-%H%M")
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
 
-          # 1. Giải nén PIF.apk gốc làm khung
           java -jar apktool.jar d -s -f PIF.apk -o pif_template
-
-          # 2. Ghi đè arrays.xml và tăng version
           APK_VERSION_CODE="$VERSION_CODE" APK_VERSION_NAME="$VERSION_NAME" python3 scripts/gen_arrays.py
-
-          # 3. Đóng gói lại APK
           java -jar apktool.jar b pif_template -o pif_unsigned.apk
-
-          # 4. Căn chỉnh bộ nhớ (zipalign)
           zipalign -p -f 4 pif_unsigned.apk pif_aligned.apk
 
-          # 5. Ký lại bằng AOSP testkey
           apksigner sign \
             --key testkey.pk8 \
             --cert testkey.x509.pem \
@@ -88,8 +76,17 @@ jobs:
             --out pif.apk \
             pif_aligned.apk
 
-          # 6. Xác minh chữ ký
           apksigner verify --print-certs pif.apk
+
+      - name: Ghi chú sau khi build pif.apk
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
+          ### Đã build xong `pif.apk`
+
+          **Ghi chú cài đặt:**
+          3. **Cài tự động trên điện thoại:** Mở ứng dụng Obtainium -> chọn **Add App** -> dán đường dẫn repo GitHub của bạn -> bật tùy chọn kiểm tra nền (và bật cài đặt tự động qua Shizuku/Root trong phần Cài đặt của Obtainium). Từ lúc đó, mỗi khi `Pif-props.json` hoặc `Keybox.xml` có bản mới, máy sẽ tự tải và cài đè `pif.apk`.
+          EOF
 
       - name: Lưu lại hash mới để đối chiếu lần sau
         if: steps.check.outputs.changed == 'true'
@@ -112,5 +109,10 @@ jobs:
             - `Pif-props.json`
             - `Keybox.xml`
             - SHA-256: `${{ steps.check.outputs.new_hash }}`
+
+            ---
+
+            ### Ghi chú sau khi build `pif.apk`
+            **Cài tự động trên điện thoại:** Mở ứng dụng Obtainium -> chọn **Add App** -> dán đường dẫn repo GitHub https://github.com/strong568/Pif_com.android.pif -> bật tùy chọn kiểm tra nền (và bật cài đặt tự động qua Shizuku/Root trong phần Cài đặt của Obtainium). Từ lúc đó, mỗi khi `Pif-props.json` hoặc `Keybox.xml` có bản mới, máy sẽ tự tải và cài đè `pif.apk`.
           files: |
             pif.apk
