@@ -1,0 +1,116 @@
+name: Sync and Build PIF APK
+
+on:
+  schedule:
+    # Tự động kiểm tra mỗi 6 giờ (UTC)
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      force_build:
+        description: "Ép build lại ngay cả khi JSON/XML không thay đổi"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-pif:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Tải Pif-props.json và Keybox.xml mới nhất
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/strong568/Kaorios-Toolbox/main/Toolbox-data/Pif-props.json" -o Pif-props.json
+          curl -fsSL "https://raw.githubusercontent.com/strong568/Kaorios-Toolbox/main/Toolbox-data/Keybox.xml" -o Keybox.xml
+
+      - name: Kiểm tra xem dữ liệu có thay đổi không
+        id: check
+        run: |
+          NEW_HASH=$(cat Pif-props.json Keybox.xml | sha256sum | awk '{print $1}')
+          OLD_HASH=$(cat last_hash.txt 2>/dev/null || echo "")
+          echo "new_hash=$NEW_HASH" >> "$GITHUB_OUTPUT"
+
+          if [ "$NEW_HASH" != "$OLD_HASH" ] || [ "${{ github.event.inputs.force_build }}" = "true" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "Phát hiện dữ liệu mới (SHA256: $NEW_HASH)."
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Dữ liệu không thay đổi, bỏ qua bước build."
+          fi
+
+      - name: Chuẩn bị Apktool, Android Build-Tools và AOSP testkey
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          # Thêm zipalign và apksigner có sẵn trên runner vào PATH
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools"/* | sort -V | tail -n 1)
+          echo "$BUILD_TOOLS" >> "$GITHUB_PATH"
+
+          # Tải bản apktool mới nhất
+          APKTOOL_URL=$(curl -fsSL https://api.github.com/repos/iBotPeaches/Apktool/releases/latest \
+            | jq -r '.assets[] | select(.name | endswith(".jar")) | .browser_download_url' | head -n 1)
+          curl -fsSL "$APKTOOL_URL" -o apktool.jar
+
+          # Tải cặp khóa AOSP testkey chuẩn (android@android.com)
+          curl -fsSL "https://raw.githubusercontent.com/aosp-mirror/platform_build/master/target/product/security/testkey.pk8" -o testkey.pk8
+          curl -fsSL "https://raw.githubusercontent.com/aosp-mirror/platform_build/master/target/product/security/testkey.x509.pem" -o testkey.x509.pem
+
+      - name: Giải nén, bơm dữ liệu mới, đóng gói và ký APK
+        if: steps.check.outputs.changed == 'true'
+        id: build
+        run: |
+          # Dùng timestamp Unix làm versionCode (luôn tăng dần và nhỏ hơn giới hạn 2^31-1)
+          VERSION_CODE=$(date +%s)
+          VERSION_NAME=$(date -u +"%Y.%m.%d-%H%M")
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+
+          # 1. Giải nén PIF.apk gốc làm khung
+          java -jar apktool.jar d -s -f PIF.apk -o pif_template
+
+          # 2. Ghi đè arrays.xml và tăng version
+          APK_VERSION_CODE="$VERSION_CODE" APK_VERSION_NAME="$VERSION_NAME" python3 scripts/gen_arrays.py
+
+          # 3. Đóng gói lại APK
+          java -jar apktool.jar b pif_template -o pif_unsigned.apk
+
+          # 4. Căn chỉnh bộ nhớ (zipalign)
+          zipalign -p -f 4 pif_unsigned.apk pif_aligned.apk
+
+          # 5. Ký lại bằng AOSP testkey
+          apksigner sign \
+            --key testkey.pk8 \
+            --cert testkey.x509.pem \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --out pif.apk \
+            pif_aligned.apk
+
+          # 6. Xác minh chữ ký
+          apksigner verify --print-certs pif.apk
+
+      - name: Lưu lại hash mới để đối chiếu lần sau
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          echo "${{ steps.check.outputs.new_hash }}" > last_hash.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add last_hash.txt
+          git diff --staged --quiet || git commit -m "chore: update sync hash (${{ steps.build.outputs.version_name }})"
+          git push
+
+      - name: Phát hành pif.apk lên GitHub Releases
+        if: steps.check.outputs.changed == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: "v${{ steps.build.outputs.version_name }}"
+          name: "PIF Auto-Sync v${{ steps.build.outputs.version_name }}"
+          body: |
+            Tự động đồng bộ từ `strong568/Kaorios-Toolbox`:
+            - `Pif-props.json`
+            - `Keybox.xml`
+            - SHA-256: `${{ steps.check.outputs.new_hash }}`
+          files: |
+            pif.apk
