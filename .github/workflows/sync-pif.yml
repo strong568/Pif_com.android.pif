@@ -2,8 +2,8 @@ name: Sync and Build PIF APK
 
 on:
   schedule:
-    # Tự động kiểm tra mỗi 6 giờ (UTC)
-    - cron: "0 */6 * * *"
+    # Tự động kiểm tra mỗi 24 giờ (00:00 UTC / 07:00 giờ Việt Nam)
+    - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       force_build:
@@ -61,9 +61,14 @@ jobs:
         id: build
         run: |
           VERSION_CODE=$(date +%s)
-          VERSION_NAME=$(date -u +"%Y.%m.%d-%H%M")
-          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          VERSION_NAME=$(TZ="Asia/Ho_Chi_Minh" date +"%Y.%m.%d-%H%M")
+          BUILD_DATE=$(TZ="Asia/Ho_Chi_Minh" date +"%Y-%m-%d")
+          APK_NAME="PIF_${BUILD_DATE}.apk"
 
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
+
+          mkdir -p out
           java -jar apktool.jar d -s -f PIF.apk -o pif_template
           APK_VERSION_CODE="$VERSION_CODE" APK_VERSION_NAME="$VERSION_NAME" python3 scripts/gen_arrays.py
           java -jar apktool.jar b pif_template -o pif_unsigned.apk
@@ -74,12 +79,12 @@ jobs:
             --cert testkey.x509.pem \
             --v1-signing-enabled true \
             --v2-signing-enabled true \
-            --out pif.apk \
+            --out "out/${APK_NAME}" \
             pif_aligned.apk
 
-          apksigner verify --print-certs pif.apk
+          apksigner verify --print-certs "out/${APK_NAME}"
 
-      - name: Phát hành pif.apk lên GitHub Releases
+      - name: Phát hành PIF APK lên GitHub Releases
         if: steps.check.outputs.changed == 'true'
         uses: softprops/action-gh-release@v2
         with:
@@ -89,14 +94,15 @@ jobs:
             Tự động đồng bộ từ `strong568/Kaorios-Toolbox`:
             - `Pif-props.json`
             - `Keybox.xml`
+            - Tệp xuất: `${{ steps.build.outputs.apk_name }}`
             - SHA-256: `${{ steps.check.outputs.new_hash }}`
 
             ---
 
-            ### Ghi chú sau khi build `pif.apk`
-            **Cài tự động trên điện thoại:** Mở ứng dụng Obtainium -> chọn **Add App** -> dán đường dẫn repo GitHub `https://github.com/strong568/Pif_com.android.pif` -> bật tùy chọn kiểm tra nền (và bật cài đặt tự động qua Shizuku/Root trong phần Cài đặt của Obtainium). Từ lúc đó, mỗi khi `Pif-props.json` hoặc `Keybox.xml` có bản mới, máy sẽ tự tải và cài đè `pif.apk`.
+            ### Ghi chú sau khi build `${{ steps.build.outputs.apk_name }}`
+            **Cài tự động trên điện thoại:** Mở ứng dụng Obtainium -> chọn **Add App** -> dán đường dẫn repo GitHub `https://github.com/strong568/Pif_com.android.pif` -> bật tùy chọn kiểm tra nền (và bật cài đặt tự động qua Shizuku/Root trong phần Cài đặt của Obtainium). Từ lúc đó, mỗi khi `Pif-props.json` hoặc `Keybox.xml` có bản mới, máy sẽ tự tải và cài đè `PIF.apk`.
           files: |
-            pif.apk
+            out/${{ steps.build.outputs.apk_name }}
 
       - name: Lưu lại hash mới để đối chiếu lần sau
         if: steps.check.outputs.changed == 'true'
@@ -108,12 +114,12 @@ jobs:
           git diff --staged --quiet || git commit -m "chore: update sync hash (${{ steps.build.outputs.version_name }})"
           git push
 
-      - name: Ghi chú sau khi build pif.apk
+      - name: Ghi chú sau khi build PIF APK
         if: steps.check.outputs.changed == 'true'
         run: |
           cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
-          ### Đã build xong `pif.apk`
+          ### Đã build xong `${{ steps.build.outputs.apk_name }}`
 
-          **Cài tự động trên điện thoại:** Mở ứng dụng Obtainium -> chọn **Add App** -> dán đường dẫn repo GitHub `https://github.com/strong568/Pif_com.android.pif` -> bật tùy chọn kiểm tra nền (và bật cài đặt tự động qua Shizuku/Root trong phần Cài đặt của Obtainium). Từ lúc đó, mỗi khi `Pif-props.json` hoặc `Keybox.xml` có bản mới, máy sẽ tự tải và cài đè `pif.apk`.
+          **Cài tự động trên điện thoại:** Mở ứng dụng Obtainium -> chọn **Add App** -> dán đường dẫn repo GitHub `https://github.com/strong568/Pif_com.android.pif` -> bật tùy chọn kiểm tra nền (và bật cài đặt tự động qua Shizuku/Root trong phần Cài đặt của Obtainium). Từ lúc đó, mỗi khi `Pif-props.json` hoặc `Keybox.xml` có bản mới, máy sẽ tự tải và cài đè `PIF.apk`.
           EOF
           
