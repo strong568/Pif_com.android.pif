@@ -48,7 +48,8 @@ jobs:
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools"/* | sort -V | tail -n 1)
           echo "$BUILD_TOOLS" >> "$GITHUB_PATH"
 
-          APKTOOL_URL=$(curl -fsSL https://api.github.com/repos/iBotPeaches/Apktool/releases/latest \
+          APKTOOL_URL=$(curl -fsSL -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            https://api.github.com/repos/iBotPeaches/Apktool/releases/latest \
             | jq -r '.assets[] | select(.name | endswith(".jar")) | .browser_download_url' | head -n 1)
           curl -fsSL "$APKTOOL_URL" -o apktool.jar
 
@@ -78,26 +79,6 @@ jobs:
 
           apksigner verify --print-certs pif.apk
 
-      - name: Ghi chú sau khi build pif.apk
-        if: steps.check.outputs.changed == 'true'
-        run: |
-          cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
-          ### Đã build xong `pif.apk`
-
-          **Ghi chú cài đặt:**
-          3. **Cài tự động trên điện thoại:** Mở ứng dụng Obtainium -> chọn **Add App** -> dán đường dẫn repo GitHub của bạn -> bật tùy chọn kiểm tra nền (và bật cài đặt tự động qua Shizuku/Root trong phần Cài đặt của Obtainium). Từ lúc đó, mỗi khi `Pif-props.json` hoặc `Keybox.xml` có bản mới, máy sẽ tự tải và cài đè `pif.apk`.
-          EOF
-
-      - name: Lưu lại hash mới để đối chiếu lần sau
-        if: steps.check.outputs.changed == 'true'
-        run: |
-          echo "${{ steps.check.outputs.new_hash }}" > last_hash.txt
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add last_hash.txt
-          git diff --staged --quiet || git commit -m "chore: update sync hash (${{ steps.build.outputs.version_name }})"
-          git push
-
       - name: Phát hành pif.apk lên GitHub Releases
         if: steps.check.outputs.changed == 'true'
         uses: softprops/action-gh-release@v2
@@ -113,6 +94,26 @@ jobs:
             ---
 
             ### Ghi chú sau khi build `pif.apk`
-            **Cài tự động trên điện thoại:** Mở ứng dụng Obtainium -> chọn **Add App** -> dán đường dẫn repo GitHub https://github.com/strong568/Pif_com.android.pif -> bật tùy chọn kiểm tra nền (và bật cài đặt tự động qua Shizuku/Root trong phần Cài đặt của Obtainium). Từ lúc đó, mỗi khi `Pif-props.json` hoặc `Keybox.xml` có bản mới, máy sẽ tự tải và cài đè `pif.apk`.
+            **Cài tự động trên điện thoại:** Mở ứng dụng Obtainium -> chọn **Add App** -> dán đường dẫn repo GitHub `https://github.com/strong568/Pif_com.android.pif` -> bật tùy chọn kiểm tra nền (và bật cài đặt tự động qua Shizuku/Root trong phần Cài đặt của Obtainium). Từ lúc đó, mỗi khi `Pif-props.json` hoặc `Keybox.xml` có bản mới, máy sẽ tự tải và cài đè `pif.apk`.
           files: |
             pif.apk
+
+      - name: Lưu lại hash mới để đối chiếu lần sau
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          echo "${{ steps.check.outputs.new_hash }}" > last_hash.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add last_hash.txt
+          git diff --staged --quiet || git commit -m "chore: update sync hash (${{ steps.build.outputs.version_name }})"
+          git push
+
+      - name: Ghi chú sau khi build pif.apk
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
+          ### Đã build xong `pif.apk`
+
+          **Cài tự động trên điện thoại:** Mở ứng dụng Obtainium -> chọn **Add App** -> dán đường dẫn repo GitHub `https://github.com/strong568/Pif_com.android.pif` -> bật tùy chọn kiểm tra nền (và bật cài đặt tự động qua Shizuku/Root trong phần Cài đặt của Obtainium). Từ lúc đó, mỗi khi `Pif-props.json` hoặc `Keybox.xml` có bản mới, máy sẽ tự tải và cài đè `pif.apk`.
+          EOF
+          
