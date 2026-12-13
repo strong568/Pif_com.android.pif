@@ -76,7 +76,7 @@ jobs:
 
           # 2. Biên dịch 4 tệp Java thành classes.dex bằng android.jar + d8
           ANDROID_JAR=$(ls -d "$ANDROID_HOME/platforms"/android-* | sort -V | tail -n 1)/android.jar
-          javac -Xlint:-options -source 8 -target 8 -bootclasspath "$ANDROID_JAR" \
+          javac -Xlint:-options --release 8 -classpath "$ANDROID_JAR" \
             -d build_classes android/src/com/pif/updater/*.java
           d8 --min-api 26 --lib "$ANDROID_JAR" --output build_dex $(find build_classes -name '*.class')
 
